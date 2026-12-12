@@ -53,6 +53,9 @@ class MainActivity : Activity() {
             } else startForegroundService(Intent(this, OverlayService::class.java))
         })
         add(btn("Parar gamepad") { stopService(Intent(this, OverlayService::class.java)) })
+        add(btn("Navegador do app (controle virtual com analógicos)") {
+            startActivity(Intent(this, BrowserActivity::class.java))
+        })
         add(TextView(this).apply {
             textSize = 13f
             setPadding(0, (16 * d).toInt(), 0, 0)
@@ -63,8 +66,19 @@ class MainActivity : Activity() {
                 "• Ative Opções do desenvolvedor → Depuração sem fio (precisa de Wi-Fi).\n" +
                 "• No Shizuku, toque em \"Iniciar via Depuração sem fio\" e faça o pareamento.\n" +
                 "• Volte aqui e toque em \"Ativar teclas reais\" e permita.\n\n" +
-                "Uso: ✎ edita (arraste; Tam −/+; \"Tecla\" escolhe a tecla do botão selecionado). " +
-                "▦ troca o preset (inclui Teclado 70%). — minimiza; arraste o ícone 🎮 para mover.\n" +
+                "Barra: ⠿ move · ✎ edita · ▦ presets · 👁 esconde/mostra os botões · — minimiza só a barra " +
+                "(vira o ícone 🎮, arraste para mover) · ✕ fecha.\n" +
+                "Editar: arraste no vazio para selecionar vários botões (como no Steam Link); arraste um botão " +
+                "selecionado para mover o grupo. Tam −/+ muda o tamanho; Toque −/+ aumenta/diminui a área de toque " +
+                "(destacada em azul no botão selecionado) além do desenho; Tecla troca a tecla de 1 botão " +
+                "(no analógico escolhe ↑ ↓ ← → ou o clique); Ocultar esconde só os botões selecionados; " +
+                "↺ Padrão restaura o preset (só da orientação atual). O painel também se move pelo ⠿.\n" +
+                "O layout é salvo separadamente na vertical e na horizontal.\n" +
+                "Navegador do app: o jogo enxerga um controle de verdade (botões e analógicos como eixos), " +
+                "sem Shizuku. Abra o navegador, depois toque em 🎮 nele para iniciar o gamepad. " +
+                "O botão A da barra alterna a saída: A = automática (controle virtual quando o navegador do app " +
+                "está na frente, teclas nos outros apps), ⌨ = sempre teclas, 🕹 = sempre controle virtual. " +
+                "\"Pad\" no painel de edição troca o botão/eixo do controle de cada botão.\n" +
                 "Toque na tela do jogo uma vez para ele receber o foco do teclado."
         })
         setContentView(ScrollView(this).apply { addView(root) })
