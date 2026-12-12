@@ -439,11 +439,11 @@ class OverlayService : Service() {
         val grid = android.widget.GridLayout(this).apply {
             columnCount = 6; setPadding(dp(6), dp(6), dp(6), dp(6))
         }
-        Keys.all.forEach { (label, code) ->
+        Keys.all.forEach { k ->
             grid.addView(Button(this).apply {
-                text = label; textSize = 12f; isAllCaps = false; minWidth = 0; minimumWidth = 0
+                text = k.name; textSize = 12f; isAllCaps = false; minWidth = 0; minimumWidth = 0
                 setPadding(dp(4), 0, dp(4), 0)
-                setOnClickListener { selB()?.key = code; save(); refreshSel(); hidePicker() }
+                setOnClickListener { selB()?.key = k.code; save(); refreshSel(); hidePicker() }
             })
         }
         val sv = ScrollView(this).apply { background = bg(0xEE000000.toInt(), 16f); addView(grid) }
