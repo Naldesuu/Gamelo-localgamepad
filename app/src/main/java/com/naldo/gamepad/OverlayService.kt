@@ -140,6 +140,7 @@ class OverlayService : Service() {
     private var panelLp: WindowManager.LayoutParams? = null
     private var menu: View? = null
     private var picker: View? = null
+    private var settings: View? = null
     private var layer: EditLayer? = null
     private var selLabel: TextView? = null
     private var resetBtn: Button? = null
@@ -170,6 +171,7 @@ class OverlayService : Service() {
         prefs = getSharedPreferences("gp", MODE_PRIVATE)
         dens = resources.displayMetrics.density
         lastOri = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) "l" else "p"
+        outMode = prefs.getInt("outmode", 0)
         startFg()
         KeyInjector.start(this)
         presetId = prefs.getString("preset", "ps") ?: "ps"
@@ -194,7 +196,7 @@ class OverlayService : Service() {
     override fun onDestroy() {
         releaseAll()
         clearButtons()
-        listOf(bar, mini, panel, menu, picker, layer).forEach { v -> v?.let { rm(it) } }
+        listOf(bar, mini, panel, menu, picker, layer, settings).forEach { v -> v?.let { rm(it) } }
         KeyInjector.stop()
         super.onDestroy()
     }
@@ -254,6 +256,7 @@ class OverlayService : Service() {
         val saved = if (reset) null else (prefs.getString(layoutKey(), null) ?: legacy)
         layout = if (saved != null) parse(saved) else Presets.build(id, scrW(), scrH(), dens)
         layout.forEach { addBtn(it) }
+        raiseBar() // a barra sempre fica acima dos botões
         if (edit) { views.values.forEach { it.edit = true; it.invalidate() }; raiseEditUi() }
         layout.forEach { applyVis(it) }
         refreshSel()
@@ -408,14 +411,7 @@ class OverlayService : Service() {
         val eye = tv("👁") { setButtonsHidden(!buttonsHidden) }
         eyeBtn = eye
         row.addView(eye)
-        val modeRef = arrayOfNulls<TextView>(1)
-        val modeTv = tv("A") {
-            outMode = (outMode + 1) % 3
-            modeRef[0]?.text = arrayOf("A", "⌨", "🕹")[outMode]
-            releaseAll()
-        }
-        modeRef[0] = modeTv
-        row.addView(modeTv)
+        row.addView(tv("⚙") { toggleSettings() })
         row.addView(tv("—") { setBarMin(true) })
         row.addView(tv("✕") { stopSelf() })
         wm.addView(row, lp)
@@ -433,7 +429,7 @@ class OverlayService : Service() {
     // minimizar só a barra (os botões continuam como estão)
     private fun setBarMin(m: Boolean) {
         if (m) {
-            setEdit(false); hideMenu(); hidePicker()
+            setEdit(false); hideMenu(); hidePicker(); hideSettings()
             bar?.visibility = View.GONE
             showMini()
         } else {
@@ -498,6 +494,99 @@ class OverlayService : Service() {
         lp.gravity = Gravity.CENTER
         wm.addView(sv, lp)
         menu = sv
+    }
+
+    private fun raiseBar() {
+        val b = bar ?: return
+        val lp = barLp ?: return
+        rm(b); wm.addView(b, lp)
+    }
+
+    // ---------- configurações ----------
+    private fun toggleSettings() { if (settings != null) hideSettings() else showSettings() }
+
+    private fun hideSettings() { settings?.let { rm(it) }; settings = null }
+
+    private fun showSettings() {
+        hideSettings(); hideMenu()
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = bg(0xF0000000.toInt(), 16f)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        fun head(t: String) = TextView(this).apply {
+            text = t; textSize = 12f; setTextColor(0xFF90CAF9.toInt()); setPadding(0, dp(12), 0, dp(2))
+        }
+        fun item(t: String, f: () -> Unit) = TextView(this).apply {
+            text = t; textSize = 15f; setTextColor(Color.WHITE)
+            setPadding(dp(8), dp(8), dp(8), dp(8)); setOnClickListener { f() }
+        }
+        fun confirmItem(t: String, f: () -> Unit): TextView {
+            val tv = item(t) {}
+            var armed = false
+            tv.setOnClickListener {
+                if (!armed) {
+                    armed = true
+                    tv.text = "Toque de novo para confirmar"; tv.setTextColor(0xFFFFAB40.toInt())
+                    hd.postDelayed({ armed = false; tv.text = t; tv.setTextColor(Color.WHITE) }, 3000)
+                } else { armed = false; f() }
+            }
+            return tv
+        }
+        col.addView(TextView(this).apply { text = "⚙ Configurações"; textSize = 18f; setTextColor(Color.WHITE) })
+        col.addView(head("SAÍDA DOS BOTÕES"))
+        val modes = listOf(
+            "Automática (controle virtual no navegador do app, teclas nos outros apps)",
+            "Sempre teclas (Shizuku)",
+            "Sempre controle virtual")
+        modes.forEachIndexed { i, t ->
+            col.addView(item((if (i == outMode) "● " else "○ ") + t) {
+                outMode = i; prefs.edit().putInt("outmode", i).apply(); releaseAll(); showSettings()
+            })
+        }
+        col.addView(head("PRESETS"))
+        col.addView(confirmItem("↺ Restaurar este preset (orientação atual)") { restoreCurrent(); hideSettings() })
+        col.addView(confirmItem("↺ Restaurar este preset (vertical e horizontal)") { restoreBoth(); hideSettings() })
+        col.addView(confirmItem("↺ Restaurar todos os presets") { restoreAll(); hideSettings() })
+        col.addView(head("BARRA"))
+        col.addView(item("Trazer a barra de volta ao canto da tela") { resetBar() })
+        col.addView(head("TECLAS (SHIZUKU)"))
+        val st = TextView(this).apply {
+            text = KeyInjector.status; textSize = 13f; setTextColor(0xFFBDBDBD.toInt()); setPadding(dp(8), 0, dp(8), 0)
+        }
+        col.addView(st)
+        col.addView(item("Reconectar teclas") {
+            KeyInjector.stop(); KeyInjector.start(this)
+            hd.postDelayed({ st.text = KeyInjector.status }, 1500)
+        })
+        col.addView(item("Fechar") { hideSettings() })
+        val sv = ScrollView(this).apply { addView(col) }
+        val lp = wlp(dp(340), min(dp(400), scrH() - dp(40)), 0, 0)
+        lp.gravity = Gravity.CENTER
+        wm.addView(sv, lp)
+        settings = sv
+    }
+
+    private fun restoreCurrent() { loadPreset(presetId, true); save() }
+
+    private fun restoreBoth() {
+        prefs.edit().remove("layout2_${presetId}_l").remove("layout2_${presetId}_p").remove("layout_$presetId").apply()
+        loadPreset(presetId, true); save()
+    }
+
+    private fun restoreAll() {
+        val ed = prefs.edit()
+        prefs.all.keys.filter { it.startsWith("layout") }.forEach { ed.remove(it) }
+        ed.apply()
+        loadPreset(presetId, true); save()
+    }
+
+    private fun resetBar() {
+        barLp?.let { lp ->
+            lp.x = dp(8); lp.y = dp(8)
+            bar?.let { try { wm.updateViewLayout(it, lp) } catch (_: Exception) {} }
+        }
+        prefs.edit().putInt("mx", dp(16)).putInt("my", dp(200)).apply()
+        if (mini != null) showMini()
     }
 
     private fun hideMenu() { menu?.let { rm(it) }; menu = null }

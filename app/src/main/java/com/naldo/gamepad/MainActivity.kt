@@ -66,7 +66,7 @@ class MainActivity : Activity() {
                 "• Ative Opções do desenvolvedor → Depuração sem fio (precisa de Wi-Fi).\n" +
                 "• No Shizuku, toque em \"Iniciar via Depuração sem fio\" e faça o pareamento.\n" +
                 "• Volte aqui e toque em \"Ativar teclas reais\" e permita.\n\n" +
-                "Barra: ⠿ move · ✎ edita · ▦ presets · 👁 esconde/mostra os botões · — minimiza só a barra " +
+                "Barra: ⠿ move · ✎ edita · ▦ presets · 👁 esconde/mostra os botões · ⚙ configurações · — minimiza só a barra " +
                 "(vira o ícone 🎮, arraste para mover) · ✕ fecha.\n" +
                 "Editar: arraste no vazio para selecionar vários botões (como no Steam Link); arraste um botão " +
                 "selecionado para mover o grupo. Tam −/+ muda o tamanho; Toque −/+ aumenta/diminui a área de toque " +
@@ -76,8 +76,9 @@ class MainActivity : Activity() {
                 "O layout é salvo separadamente na vertical e na horizontal.\n" +
                 "Navegador do app: o jogo enxerga um controle de verdade (botões e analógicos como eixos), " +
                 "sem Shizuku. Abra o navegador, depois toque em 🎮 nele para iniciar o gamepad. " +
-                "O botão A da barra alterna a saída: A = automática (controle virtual quando o navegador do app " +
-                "está na frente, teclas nos outros apps), ⌨ = sempre teclas, 🕹 = sempre controle virtual. " +
+                "Em ⚙ (barra) ficam: saída dos botões (automática = controle virtual quando o navegador do app " +
+                "está na frente e teclas nos outros apps; sempre teclas; sempre controle virtual), restaurar presets, " +
+                "trazer a barra de volta e reconectar as teclas do Shizuku. " +
                 "\"Pad\" no painel de edição troca o botão/eixo do controle de cada botão.\n" +
                 "Toque na tela do jogo uma vez para ele receber o foco do teclado."
         })
