@@ -1,14 +1,16 @@
 package com.naldo.gamepad
 
-import android.util.DisplayMetrics
 import android.view.KeyEvent as K
 import kotlin.math.min
 
 data class Btn(
     val id: String, val l: String, var x: Int, var y: Int, var s: Int, val shape: Int,
-    var tx: Float = -1f, var ty: Float = -1f, var key: Int = 0, var wu: Float = 1f
+    var tx: Float = -1f, var ty: Float = -1f, var key: Int = 0, var wu: Float = 1f, var pad: Int = 0,
+    var kU: Int = 0, var kD: Int = 0, var kL: Int = 0, var kR: Int = 0, var hidden: Boolean = false,
+    var gp: Int = -1, var gpAxis: Int = -1 // botão do controle virtual (0..16) e eixo inicial do analógico (0 = E, 2 = D)
 ) {
-    // shape: 0 = redondo, 1 = retangular (gatilhos), 2 = pílula (start/select), 3 = tecla de teclado (largura = s * wu)
+    // shape: 0 = redondo, 1 = retangular (gatilhos), 2 = pílula (start/select), 3 = tecla de teclado (largura = s * wu), 4 = analógico
+    // analógico: key = clique (L3/R3), kU/kD/kL/kR = teclas das 4 direções
     val w: Int get() = when (shape) { 1 -> (s * 1.3f).toInt(); 2 -> (s * 1.6f).toInt(); 3 -> (s * wu).toInt(); else -> s }
     val hh: Int get() = when (shape) { 1 -> (s * 0.75f).toInt(); 2 -> (s * 0.5f).toInt(); else -> s }
 }
@@ -40,6 +42,8 @@ object Keys {
         add(Key("\\", K.KEYCODE_BACKSLASH, 43)); add(Key(";", K.KEYCODE_SEMICOLON, 39))
         add(Key("'", K.KEYCODE_APOSTROPHE, 40)); add(Key(",", K.KEYCODE_COMMA, 51))
         add(Key(".", K.KEYCODE_PERIOD, 52)); add(Key("/", K.KEYCODE_SLASH, 53))
+        val kp = intArrayOf(82, 79, 80, 81, 75, 76, 77, 71, 72, 73)
+        for (i in 0..9) add(Key("N$i", K.KEYCODE_NUMPAD_0 + i, kp[i]))
         val fscan = intArrayOf(59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 87, 88)
         for (i in 0..11) add(Key("F${i + 1}", K.KEYCODE_F1 + i, fscan[i]))
     }
@@ -50,47 +54,65 @@ object Keys {
 
 object Presets {
     class D(val l: String, val fx: Float, val fy: Float, val dx: Float = 0f, val dy: Float = 0f,
-            val s: Int = 60, val shape: Int = 0, val key: Int = 0)
+            val s: Int = 60, val shape: Int = 0, val key: Int = 0,
+            val ku: Int = 0, val kd: Int = 0, val kl: Int = 0, val kr: Int = 0,
+            val gp: Int = -1, val ax: Int = -1)
     class P(val id: String, val name: String, val d: List<D>)
 
+    // gp = índice do botão no mapeamento "standard" do navegador: 0 A, 1 B, 2 X, 3 Y, 4 LB, 5 RB, 6 LT, 7 RT,
+    // 8 Back, 9 Start, 10 L3, 11 R3, 12 ↑, 13 ↓, 14 ←, 15 →, 16 Guide
     private fun dpad(fx: Float, fy: Float) = listOf(
-        D("▲", fx, fy, 0f, -50f, key = K.KEYCODE_DPAD_UP), D("▼", fx, fy, 0f, 50f, key = K.KEYCODE_DPAD_DOWN),
-        D("◀", fx, fy, -50f, 0f, key = K.KEYCODE_DPAD_LEFT), D("▶", fx, fy, 50f, 0f, key = K.KEYCODE_DPAD_RIGHT))
-    // padrão de teclado dos emuladores (RetroArch): A=X, B=Z, X=S, Y=A, L=Q, R=W, Start=Enter, Select=Shift direito
+        D("▲", fx, fy, 0f, -50f, key = K.KEYCODE_DPAD_UP, gp = 12), D("▼", fx, fy, 0f, 50f, key = K.KEYCODE_DPAD_DOWN, gp = 13),
+        D("◀", fx, fy, -50f, 0f, key = K.KEYCODE_DPAD_LEFT, gp = 14), D("▶", fx, fy, 50f, 0f, key = K.KEYCODE_DPAD_RIGHT, gp = 15))
+    // teclas: padrão de emuladores (RetroArch): A=X, B=Z, X=S, Y=A. Controle: posicional (baixo=A, direita=B, esquerda=X, cima=Y)
     private fun face(fx: Float, fy: Float, t: String, r: String, b: String, l: String) = listOf(
-        D(t, fx, fy, 0f, -50f, key = K.KEYCODE_S), D(r, fx, fy, 50f, 0f, key = K.KEYCODE_X),
-        D(b, fx, fy, 0f, 50f, key = K.KEYCODE_Z), D(l, fx, fy, -50f, 0f, key = K.KEYCODE_A))
+        D(t, fx, fy, 0f, -50f, key = K.KEYCODE_S, gp = 3), D(r, fx, fy, 50f, 0f, key = K.KEYCODE_X, gp = 1),
+        D(b, fx, fy, 0f, 50f, key = K.KEYCODE_Z, gp = 0), D(l, fx, fy, -50f, 0f, key = K.KEYCODE_A, gp = 2))
     private fun shoulders(l1: String, l2: String, r1: String, r2: String) = listOf(
-        D(l1, 0.08f, 0.32f, shape = 1, key = K.KEYCODE_Q), D(l2, 0.08f, 0.12f, shape = 1, key = K.KEYCODE_E),
-        D(r1, 0.92f, 0.32f, shape = 1, key = K.KEYCODE_W), D(r2, 0.92f, 0.12f, shape = 1, key = K.KEYCODE_R))
+        D(l1, 0.07f, 0.21f, shape = 1, key = K.KEYCODE_Q, gp = 4), D(l2, 0.07f, 0.07f, shape = 1, key = K.KEYCODE_E, gp = 6),
+        D(r1, 0.93f, 0.21f, shape = 1, key = K.KEYCODE_W, gp = 5), D(r2, 0.93f, 0.07f, shape = 1, key = K.KEYCODE_R, gp = 7))
+    // analógicos: teclas esquerdo = I/K/J/L (clique V), direito = numérico 8/2/4/6 (clique N0); controle: eixos 0-1 e 2-3
+    private fun lstick(fx: Float, fy: Float) = D("L3", fx, fy, s = 84, shape = 4, key = K.KEYCODE_V,
+        ku = K.KEYCODE_I, kd = K.KEYCODE_K, kl = K.KEYCODE_J, kr = K.KEYCODE_L, gp = 10, ax = 0)
+    private fun rstick(fx: Float, fy: Float) = D("R3", fx, fy, s = 84, shape = 4, key = K.KEYCODE_NUMPAD_0,
+        ku = K.KEYCODE_NUMPAD_8, kd = K.KEYCODE_NUMPAD_2, kl = K.KEYCODE_NUMPAD_4, kr = K.KEYCODE_NUMPAD_6, gp = 11, ax = 2)
+    private fun sel2(a: String, b: String, fy: Float) = listOf(
+        D(a, 0.41f, fy, s = 48, shape = 2, key = K.KEYCODE_SHIFT_RIGHT, gp = 8),
+        D(b, 0.59f, fy, s = 48, shape = 2, key = K.KEYCODE_ENTER, gp = 9))
+    private fun shouldersOld() = listOf(
+        D("L", .08f, .12f, shape = 1, key = K.KEYCODE_Q, gp = 4), D("R", .92f, .12f, shape = 1, key = K.KEYCODE_W, gp = 5))
     private fun mid(a: String, b: String) = listOf(
-        D(a, 0.40f, 0.88f, s = 48, shape = 2, key = K.KEYCODE_SHIFT_RIGHT),
-        D(b, 0.60f, 0.88f, s = 48, shape = 2, key = K.KEYCODE_ENTER))
+        D(a, 0.40f, 0.88f, s = 48, shape = 2, key = K.KEYCODE_SHIFT_RIGHT, gp = 8),
+        D(b, 0.60f, 0.88f, s = 48, shape = 2, key = K.KEYCODE_ENTER, gp = 9))
 
     val all: List<P> = listOf(
-        P("ps", "PlayStation", dpad(.18f, .62f) + face(.82f, .62f, "△", "○", "✕", "□") +
-            shoulders("L1", "L2", "R1", "R2") + mid("Select", "Start")),
-        P("xbox", "Xbox", dpad(.18f, .62f) + face(.82f, .62f, "Y", "B", "A", "X") +
-            shoulders("LB", "LT", "RB", "RT") + mid("View", "Menu")),
-        P("switch", "Nintendo Switch", dpad(.18f, .62f) + face(.82f, .62f, "X", "A", "B", "Y") +
-            shoulders("L", "ZL", "R", "ZR") + mid("−", "+")),
+        P("ps", "PlayStation", dpad(.17f, .50f) + face(.83f, .50f, "△", "○", "✕", "□") +
+            shoulders("L1", "L2", "R1", "R2") + listOf(lstick(.36f, .76f), rstick(.64f, .76f)) +
+            sel2("Select", "Start", .28f) + listOf(D("PS", .50f, .46f, s = 44, key = K.KEYCODE_GRAVE, gp = 16))),
+        P("xbox", "Xbox", listOf(lstick(.16f, .42f)) + dpad(.34f, .74f) + face(.84f, .42f, "Y", "B", "A", "X") +
+            listOf(rstick(.66f, .74f)) + shoulders("LB", "LT", "RB", "RT") + sel2("View", "Menu", .30f) +
+            listOf(D("Xbox", .50f, .17f, s = 44, key = K.KEYCODE_GRAVE, gp = 16))),
+        P("switch", "Nintendo Switch", listOf(lstick(.16f, .42f)) + dpad(.34f, .74f) + face(.84f, .42f, "X", "A", "B", "Y") +
+            listOf(rstick(.66f, .74f)) + shoulders("L", "ZL", "R", "ZR") + sel2("−", "+", .30f) +
+            listOf(D("Home", .56f, .50f, s = 40, key = K.KEYCODE_GRAVE, gp = 16),
+                D("Capt", .44f, .50f, s = 40, key = K.KEYCODE_BACKSLASH))),
         P("snes", "Super Nintendo", dpad(.18f, .62f) + face(.82f, .62f, "X", "A", "B", "Y") +
-            listOf(D("L", .08f, .12f, shape = 1, key = K.KEYCODE_Q), D("R", .92f, .12f, shape = 1, key = K.KEYCODE_W)) +
-            mid("Select", "Start")),
+            shouldersOld() + mid("Select", "Start")),
         P("nes", "NES", dpad(.18f, .62f) +
-            listOf(D("B", .76f, .66f, key = K.KEYCODE_Z), D("A", .90f, .58f, key = K.KEYCODE_X)) + mid("Select", "Start")),
+            listOf(D("B", .76f, .66f, key = K.KEYCODE_Z, gp = 0), D("A", .90f, .58f, key = K.KEYCODE_X, gp = 1)) +
+            mid("Select", "Start")),
         P("md", "Mega Drive", dpad(.18f, .62f) +
-            listOf(D("A", .70f, .68f, key = K.KEYCODE_Z), D("B", .82f, .60f, key = K.KEYCODE_X),
-                D("C", .94f, .52f, key = K.KEYCODE_C),
-                D("Start", .50f, .88f, s = 48, shape = 2, key = K.KEYCODE_ENTER))),
+            listOf(D("A", .70f, .68f, key = K.KEYCODE_Z, gp = 0), D("B", .82f, .60f, key = K.KEYCODE_X, gp = 1),
+                D("C", .94f, .52f, key = K.KEYCODE_C, gp = 2),
+                D("Start", .50f, .88f, s = 48, shape = 2, key = K.KEYCODE_ENTER, gp = 9))),
         P("gh", "Guitar Hero", listOf(
-            D("G", .15f, .80f, key = K.KEYCODE_A), D("R", .30f, .80f, key = K.KEYCODE_S),
-            D("Y", .45f, .80f, key = K.KEYCODE_D), D("B", .60f, .80f, key = K.KEYCODE_F),
-            D("O", .75f, .80f, key = K.KEYCODE_G),
-            D("Strum▲", .90f, .50f, shape = 1, key = K.KEYCODE_DPAD_UP),
-            D("Strum▼", .90f, .78f, shape = 1, key = K.KEYCODE_DPAD_DOWN),
-            D("Start", .50f, .14f, s = 48, shape = 2, key = K.KEYCODE_ENTER),
-            D("Star", .90f, .14f, s = 48, shape = 2, key = K.KEYCODE_SPACE))),
+            D("G", .15f, .80f, key = K.KEYCODE_A, gp = 0), D("R", .30f, .80f, key = K.KEYCODE_S, gp = 1),
+            D("Y", .45f, .80f, key = K.KEYCODE_D, gp = 3), D("B", .60f, .80f, key = K.KEYCODE_F, gp = 2),
+            D("O", .75f, .80f, key = K.KEYCODE_G, gp = 4),
+            D("Strum▲", .90f, .50f, shape = 1, key = K.KEYCODE_DPAD_UP, gp = 12),
+            D("Strum▼", .90f, .78f, shape = 1, key = K.KEYCODE_DPAD_DOWN, gp = 13),
+            D("Start", .50f, .14f, s = 48, shape = 2, key = K.KEYCODE_ENTER, gp = 9),
+            D("Star", .90f, .14f, s = 48, shape = 2, key = K.KEYCODE_SPACE, gp = 8))),
         P("kb", "Teclado (WASD)", listOf(
             D("W", .14f, .45f, key = K.KEYCODE_W), D("A", .07f, .65f, key = K.KEYCODE_A),
             D("S", .14f, .85f, key = K.KEYCODE_S), D("D", .21f, .65f, key = K.KEYCODE_D),
@@ -102,6 +124,10 @@ object Presets {
 
     fun defaultKey(pid: String, label: String): Int =
         all.firstOrNull { it.id == pid }?.d?.firstOrNull { it.l == label }?.key ?: 0
+    fun defaultGp(pid: String, label: String): Int =
+        all.firstOrNull { it.id == pid }?.d?.firstOrNull { it.l == label }?.gp ?: -1
+    fun defaultAxis(pid: String, label: String): Int =
+        all.firstOrNull { it.id == pid }?.d?.firstOrNull { it.l == label }?.ax ?: -1
 
     // ---------- teclado 70% (F-row + 65%: setas e coluna PgUp/PgDn/Home/End) ----------
     private class KK(val label: String, val key: Int, val wu: Float = 1f, val gap: Float = 0f)
@@ -128,17 +154,17 @@ object Presets {
         return listOf(r0, r1, r2, r3, r4, r5)
     }
 
-    private fun buildKb(dm: DisplayMetrics): MutableList<Btn> {
-        val u = min(dm.widthPixels * 0.94f / 16f, dm.heightPixels * 0.5f / 6f)
+    private fun buildKb(W: Int, H: Int): MutableList<Btn> {
+        val u = min(W * 0.94f / 16f, H * 0.5f / 6f)
         val s = (u * 0.92f).toInt()
-        val x0 = (dm.widthPixels - 16f * u) / 2f
-        val y0 = dm.heightPixels - 6f * u - u * 0.3f
+        val x0 = (W - 16f * u) / 2f
+        val y0 = H - 6f * u - u * 0.3f
         val out = mutableListOf<Btn>()
         kbRows().forEachIndexed { r, row ->
             var col = 0f
             row.forEachIndexed { i, k ->
                 col += k.gap
-                val b = Btn("r${r}c$i", k.label, 0, 0, s, 3, key = k.key, wu = k.wu)
+                val b = Btn("r${r}c$i", k.label, 0, 0, s, 3, key = k.key, wu = k.wu, pad = ((u - s) / 2f).toInt())
                 b.x = (x0 + col * u + (u * k.wu - b.w) / 2f).toInt()
                 b.y = (y0 + r * u + (u - b.hh) / 2f).toInt()
                 out.add(b)
@@ -148,13 +174,14 @@ object Presets {
         return out
     }
 
-    fun build(id: String, dm: DisplayMetrics, dens: Float): MutableList<Btn> {
-        if (id == "kb70") return buildKb(dm)
+    fun build(id: String, W: Int, H: Int, dens: Float): MutableList<Btn> {
+        if (id == "kb70") return buildKb(W, H)
         val p = all.firstOrNull { it.id == id } ?: all[0]
         return p.d.map { d ->
-            val b = Btn(d.l, d.l, 0, 0, (d.s * dens).toInt(), d.shape, key = d.key)
-            b.x = (d.fx * dm.widthPixels + d.dx * dens - b.w / 2).toInt()
-            b.y = (d.fy * dm.heightPixels + d.dy * dens - b.hh / 2).toInt()
+            val b = Btn(d.l, d.l, 0, 0, (d.s * dens).toInt(), d.shape, key = d.key, pad = (6 * dens).toInt(),
+                kU = d.ku, kD = d.kd, kL = d.kl, kR = d.kr, gp = d.gp, gpAxis = d.ax)
+            b.x = (d.fx * W + d.dx * dens - b.w / 2).toInt()
+            b.y = (d.fy * H + d.dy * dens - b.hh / 2).toInt()
             b
         }.toMutableList()
     }
