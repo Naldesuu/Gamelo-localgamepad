@@ -19,6 +19,7 @@ import rikka.shizuku.Shizuku
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
+    private lateinit var warn: TextView
     private val hd = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() { refresh(); hd.postDelayed(this, 1000) }
@@ -43,6 +44,15 @@ class MainActivity : Activity() {
         add(TextView(this).apply { text = "Gamepad Overlay"; textSize = 24f })
         status = TextView(this).apply { textSize = 15f; setPadding(0, (12 * d).toInt(), 0, (12 * d).toInt()) }
         add(status)
+        warn = TextView(this).apply {
+            textSize = 13f; setTextColor(0xFFC62828.toInt()); visibility = android.view.View.GONE
+            setPadding(0, 0, 0, (8 * d).toInt())
+            setOnClickListener {
+                getSharedPreferences("gp", MODE_PRIVATE).edit().remove("last_unexpected").apply()
+                visibility = android.view.View.GONE
+            }
+        }
+        add(warn)
         add(btn("1. Permitir sobreposição na tela") {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         })
@@ -55,6 +65,9 @@ class MainActivity : Activity() {
         add(btn("Parar gamepad") { stopService(Intent(this, OverlayService::class.java)) })
         add(btn("Navegador do app (controle virtual com analógicos)") {
             startActivity(Intent(this, BrowserActivity::class.java))
+        })
+        add(btn("⚙ Configurações do app (log, diagnóstico, proteção…)") {
+            startActivity(Intent(this, SettingsActivity::class.java))
         })
         add(TextView(this).apply {
             textSize = 13f
@@ -95,7 +108,20 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    override fun onResume() { super.onResume(); hd.post(tick) }
+    override fun onResume() { super.onResume(); checkUnexpected(); hd.post(tick) }
+
+    // se o serviço estava marcado como ativo mas o processo morreu, o sistema o encerrou sem aviso
+    private fun checkUnexpected() {
+        val p = getSharedPreferences("gp", MODE_PRIVATE)
+        if (p.getBoolean("running", false) && !OverlayService.alive) {
+            val msg = "⚠ O gamepad foi encerrado sem aviso. Último sinal: ${Logger.time(p.getLong("hb", 0L))}"
+            p.edit().putBoolean("running", false).putString("last_unexpected", msg).apply()
+            Logger.log(msg)
+        }
+        val m = p.getString("last_unexpected", "") ?: ""
+        warn.text = if (m.isEmpty()) "" else "$m\n(toque para dispensar)"
+        warn.visibility = if (m.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
+    }
     override fun onPause() { hd.removeCallbacks(tick); super.onPause() }
 
     private fun ensureShizuku() {

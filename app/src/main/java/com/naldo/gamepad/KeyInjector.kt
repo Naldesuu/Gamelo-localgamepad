@@ -2,6 +2,8 @@ package com.naldo.gamepad
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import rikka.shizuku.Shizuku
 import java.io.OutputStream
 
@@ -11,14 +13,20 @@ object KeyInjector {
     @Volatile var ready = false
     private var proc: Process? = null
     private var out: OutputStream? = null
+    private var appCtx: Context? = null
+    private var attempts = 0
+    private val main = Handler(Looper.getMainLooper())
 
     fun start(ctx: Context) {
+        appCtx = ctx.applicationContext
         if (ready) return
         stop()
         try {
-            if (!Shizuku.pingBinder()) { status = "Teclas: Shizuku não está rodando"; return }
+            if (!Shizuku.pingBinder()) {
+                status = "Teclas: Shizuku não está rodando"; Logger.log("teclas: Shizuku não está rodando"); return
+            }
             if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-                status = "Teclas: falta permissão do Shizuku"; return
+                status = "Teclas: falta permissão do Shizuku"; Logger.log("teclas: falta permissão do Shizuku"); return
             }
             val m = Shizuku::class.java.getDeclaredMethod(
                 "newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
@@ -29,23 +37,43 @@ object KeyInjector {
             proc = p
             out = p.outputStream
             status = "Teclas: iniciando…"
+            Logger.log("teclas: iniciando processo")
             Thread {
                 try {
                     p.inputStream.bufferedReader().forEachLine { l ->
-                        if (l.startsWith("READY")) { ready = true; status = "Teclas: pronto ✔" }
-                        else status = "Teclas: $l"
+                        if (l.startsWith("READY")) {
+                            ready = true; attempts = 0; status = "Teclas: pronto ✔"; Logger.log("teclas: pronto")
+                        } else { status = "Teclas: $l"; Logger.log("teclas: $l") }
                     }
                 } catch (_: Exception) {}
-                if (proc === p) { ready = false; if (!status.contains("ERR")) status = "Teclas: processo encerrou" }
+                val code = try { p.waitFor() } catch (_: Exception) { -1 }
+                if (proc === p) {
+                    ready = false
+                    if (!status.contains("ERR")) status = "Teclas: processo encerrou"
+                    Logger.log("teclas: processo encerrou (código $code)")
+                    scheduleReconnect()
+                }
             }.start()
             Thread {
                 try {
-                    p.errorStream.bufferedReader().forEachLine { l -> if (!ready) status = "Teclas erro: $l" }
+                    p.errorStream.bufferedReader().forEachLine { l ->
+                        if (!ready) { status = "Teclas erro: $l"; Logger.log("teclas stderr: $l") }
+                    }
                 } catch (_: Exception) {}
             }.start()
         } catch (t: Throwable) {
             status = "Teclas erro: ${t.javaClass.simpleName} ${t.message}"
+            Logger.log("teclas: erro ao iniciar (${t.javaClass.simpleName}: ${t.message})")
         }
+    }
+
+    private fun scheduleReconnect() {
+        val c = appCtx ?: return
+        if (!c.getSharedPreferences("gp", Context.MODE_PRIVATE).getBoolean("auto_reconnect", true)) return
+        if (attempts >= 5) { Logger.log("teclas: desisti de reconectar após $attempts tentativas"); return }
+        attempts++
+        Logger.log("teclas: nova tentativa $attempts em 2 s")
+        main.postDelayed({ if (!ready) start(c) }, 2000)
     }
 
     fun send(code: Int, down: Boolean) {
@@ -53,8 +81,9 @@ object KeyInjector {
         try {
             out?.write(("${if (down) "D" else "U"} $code ${Keys.scan(code)}\n").toByteArray())
             out?.flush()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             ready = false; status = "Teclas: conexão perdida"
+            Logger.log("teclas: falha ao enviar (${e.message})")
         }
     }
 

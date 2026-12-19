@@ -16,10 +16,15 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
+import android.database.ContentObserver
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.provider.Settings
+import rikka.shizuku.Shizuku
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -44,6 +49,7 @@ class BtnView(ctx: Context, val b: Btn) : View(ctx) {
     var oy = 0f
     var moved = false
     var viaPad = false
+    var showLabel = true
     val st = BooleanArray(4)
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -89,7 +95,7 @@ class BtnView(ctx: Context, val b: Btn) : View(ctx) {
             p.color = if (down) Color.BLACK else Color.WHITE
             p.textAlign = Paint.Align.CENTER
             p.textSize = tr * 0.8f
-            c.drawText(b.l, cx, cy - (p.descent() + p.ascent()) / 2f, p)
+            if (showLabel) c.drawText(b.l, cx, cy - (p.descent() + p.ascent()) / 2f, p)
             return
         }
         p.style = Paint.Style.FILL
@@ -104,7 +110,7 @@ class BtnView(ctx: Context, val b: Btn) : View(ctx) {
         p.textAlign = Paint.Align.CENTER
         p.textSize = min(w, h) * 0.45f
         while (p.measureText(b.l) > w * 0.85f && p.textSize > 6f) p.textSize -= 1f
-        c.drawText(b.l, pd + w / 2f, pd + h / 2f - (p.descent() + p.ascent()) / 2f, p)
+        if (showLabel) c.drawText(b.l, pd + w / 2f, pd + h / 2f - (p.descent() + p.ascent()) / 2f, p)
     }
 }
 
@@ -121,6 +127,8 @@ class EditLayer(ctx: Context) : View(ctx) {
 }
 
 class OverlayService : Service() {
+    companion object { @Volatile var alive = false }
+
     private lateinit var wm: WindowManager
     private lateinit var prefs: SharedPreferences
     private val hd = Handler(Looper.getMainLooper())
@@ -152,7 +160,6 @@ class OverlayService : Service() {
     private var curOri = "l"
     private var edit = false
     private var buttonsHidden = false
-    private var outMode = 0 // 0 = automático, 1 = sempre teclas, 2 = sempre controle virtual
 
     // gestos da camada de edição
     private var gMode = 0 // 1 = mover grupo, 2 = retângulo de seleção
@@ -171,8 +178,23 @@ class OverlayService : Service() {
         prefs = getSharedPreferences("gp", MODE_PRIVATE)
         dens = resources.displayMetrics.density
         lastOri = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) "l" else "p"
-        outMode = prefs.getInt("outmode", 0)
         startFg()
+        alive = true
+        if (prefs.getBoolean("running", false)) {
+            val msg = "⚠ gamepad reiniciado após encerramento inesperado (último sinal ${Logger.time(prefs.getLong("hb", 0L))})"
+            Logger.log(msg)
+            prefs.edit().putString("last_unexpected", msg).apply()
+        }
+        prefs.edit().putBoolean("running", true).apply()
+        Logger.log("serviço do gamepad iniciado (Android ${Build.VERSION.RELEASE}) · ADB ${if (Diag.adbOn(this)) "ligado" else "desligado"} · bateria isenta: ${Diag.batteryIgnored(this)}")
+        hd.post(heartbeat)
+        try {
+            Shizuku.addBinderDeadListener(shizukuDead)
+            Shizuku.addBinderReceivedListener(shizukuUp)
+        } catch (_: Throwable) {}
+        try {
+            contentResolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ADB_ENABLED), false, adbObs)
+        } catch (_: Exception) {}
         KeyInjector.start(this)
         presetId = prefs.getString("preset", "ps") ?: "ps"
         buildBar()
@@ -184,6 +206,7 @@ class OverlayService : Service() {
         val o = if (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) "l" else "p"
         if (o == lastOri) return
         lastOri = o
+        Logger.log("orientação: ${if (o == "l") "horizontal" else "vertical"}")
         loadPreset(presetId, false) // carrega o layout salvo para esta orientação
         barLp?.let { lp ->
             lp.x = lp.x.coerceIn(0, max(0, scrW() - dp(120))); lp.y = lp.y.coerceIn(0, max(0, scrH() - dp(60)))
@@ -193,7 +216,47 @@ class OverlayService : Service() {
         if (edit) showPanel()
     }
 
+    private val heartbeat = object : Runnable {
+        var n = 0
+        override fun run() {
+            prefs.edit().putLong("hb", System.currentTimeMillis()).apply()
+            if (++n % 12 == 0) Logger.log("ativo")
+            hd.postDelayed(this, 5000)
+        }
+    }
+    private val shizukuDead = Shizuku.OnBinderDeadListener { Logger.log("Shizuku: o serviço encerrou (binder morreu)") }
+    private val shizukuUp = Shizuku.OnBinderReceivedListener {
+        Logger.log("Shizuku: serviço ativo")
+        if (!KeyInjector.ready) KeyInjector.start(this@OverlayService)
+    }
+    private val adbObs = object : ContentObserver(hd) {
+        override fun onChange(selfChange: Boolean) {
+            Logger.log("ADB (depuração USB): " + if (Diag.adbOn(this@OverlayService)) "ligado" else "DESLIGADO")
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        Logger.log("sistema pediu memória (onTrimMemory, nível $level)")
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        Logger.log("pouca memória no sistema (onLowMemory)")
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        Logger.log("app removido da lista de recentes")
+    }
+
     override fun onDestroy() {
+        hd.removeCallbacks(heartbeat)
+        try { Shizuku.removeBinderDeadListener(shizukuDead); Shizuku.removeBinderReceivedListener(shizukuUp) } catch (_: Throwable) {}
+        try { contentResolver.unregisterContentObserver(adbObs) } catch (_: Exception) {}
+        prefs.edit().putBoolean("running", false).apply()
+        Logger.log("serviço do gamepad encerrado normalmente")
+        alive = false
         releaseAll()
         clearButtons()
         listOf(bar, mini, panel, menu, picker, layer, settings).forEach { v -> v?.let { rm(it) } }
@@ -254,7 +317,7 @@ class OverlayService : Service() {
         sel.clear()
         val legacy = if (curOri == "l" && id !in setOf("ps", "xbox", "switch")) prefs.getString("layout_$id", null) else null
         val saved = if (reset) null else (prefs.getString(layoutKey(), null) ?: legacy)
-        layout = if (saved != null) parse(saved) else Presets.build(id, scrW(), scrH(), dens)
+        layout = if (saved != null) parse(saved) else Presets.build(id, scrW(), scrH(), dens, prefs.getInt("pad_default", 6))
         layout.forEach { addBtn(it) }
         raiseBar() // a barra sempre fica acima dos botões
         if (edit) { views.values.forEach { it.edit = true; it.invalidate() }; raiseEditUi() }
@@ -270,7 +333,7 @@ class OverlayService : Service() {
             out.add(Btn(o.getString("id"), o.getString("l"), o.getInt("x"), o.getInt("y"), o.getInt("s"),
                 o.getInt("shape"), o.getDouble("tx").toFloat(), o.getDouble("ty").toFloat(),
                 if (o.has("k")) o.getInt("k") else Presets.defaultKey(presetId, o.getString("id")),
-                o.optDouble("wu", 1.0).toFloat(), o.optInt("pd", dp(6)),
+                o.optDouble("wu", 1.0).toFloat(), o.optInt("pd", dp(prefs.getInt("pad_default", 6))),
                 o.optInt("ku", 0), o.optInt("kd", 0), o.optInt("kl", 0), o.optInt("kr", 0),
                 o.optBoolean("hd", false),
                 o.optInt("gp", Presets.defaultGp(presetId, o.getString("id"))),
@@ -301,14 +364,18 @@ class OverlayService : Service() {
         val v = BtnView(this, b)
         val lp = wlp(b.w + 2 * b.pad, b.hh + 2 * b.pad, b.x - b.pad, b.y - b.pad)
         v.setOnTouchListener { _, e -> if (b.shape == 4) onStick(b, v, e) else onBtn(b, v, e) }
-        wm.addView(v, lp)
+        v.showLabel = prefs.getBoolean("show_labels", true)
+        try { wm.addView(v, lp) } catch (e: Exception) {
+            Logger.log("falha ao criar a janela do botão ${b.l}: ${e.message}"); return
+        }
         views[b.id] = v; lps[b.id] = lp
         applyVis(b)
     }
 
     private fun applyVis(b: Btn) {
         val v = views[b.id] ?: return
-        v.alpha = if (b.hidden) 0.35f else 1f
+        val op = if (edit) 1f else prefs.getInt("opacity", 100) / 100f
+        v.alpha = if (b.hidden) min(0.35f, op) else op
         v.visibility = if (buttonsHidden || (b.hidden && !edit)) View.GONE else View.VISIBLE
     }
 
@@ -327,6 +394,7 @@ class OverlayService : Service() {
             MotionEvent.ACTION_DOWN -> {
                 v.down = true; v.invalidate()
                 v.viaPad = padOn() && b.gp >= 0
+                buzz()
                 if (v.viaPad) GamepadHub.button(b.gp, 1f) else setKey(b.key, true)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -339,7 +407,17 @@ class OverlayService : Service() {
     }
 
     // saída: controle virtual (navegador do app) ou teclas reais (Shizuku)
-    private fun padOn() = when (outMode) { 0 -> GamepadHub.browserActive; 1 -> false; else -> true }
+    private fun buzz() {
+        val lvl = prefs.getInt("vibe", 0)
+        if (lvl <= 0) return
+        val ms = longArrayOf(0L, 10L, 22L, 40L)[lvl.coerceIn(0, 3)]
+        try {
+            getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (_: Exception) {}
+    }
+
+    private fun outMode() = prefs.getInt("outmode", 0) // 0 = automático, 1 = sempre teclas, 2 = sempre controle virtual
+    private fun padOn() = when (outMode()) { 0 -> GamepadHub.browserActive; 1 -> false; else -> true }
 
     private fun onStick(b: Btn, v: BtnView, e: MotionEvent): Boolean {
         if (edit) return true
@@ -353,12 +431,16 @@ class OverlayService : Service() {
                 val len = hypot(nx, ny)
                 if (len > 1f) { nx /= len; ny /= len }
                 v.ox = nx; v.oy = ny
-                val th = 0.4f
+                val th = prefs.getInt("stick_th", 40) / 100f
                 if (len > th) v.moved = true
                 if (v.viaPad) {
-                    val dz = if (len < 0.08f) 0f else 1f // proporcional: eixos de -1 a 1
-                    GamepadHub.axis(b.gpAxis, nx * dz)
-                    GamepadHub.axis(b.gpAxis + 1, ny * dz)
+                    // proporcional (-1..1) com zona morta configurável, reescalonada a partir da borda dela
+                    val dzv = prefs.getInt("stick_dz", 8) / 100f
+                    val cl = min(len, 1f)
+                    val m = if (cl < dzv) 0f else (cl - dzv) / (1f - dzv)
+                    val k = if (cl > 0f) m / cl else 0f
+                    GamepadHub.axis(b.gpAxis, nx * k)
+                    GamepadHub.axis(b.gpAxis + 1, ny * k)
                 } else {
                     val want = booleanArrayOf(ny < -th, ny > th, nx < -th, nx > th)
                     for (i in 0..3) if (v.st[i] != want[i]) { v.st[i] = want[i]; setKey(codes[i], want[i]) }
@@ -539,8 +621,8 @@ class OverlayService : Service() {
             "Sempre teclas (Shizuku)",
             "Sempre controle virtual")
         modes.forEachIndexed { i, t ->
-            col.addView(item((if (i == outMode) "● " else "○ ") + t) {
-                outMode = i; prefs.edit().putInt("outmode", i).apply(); releaseAll(); showSettings()
+            col.addView(item((if (i == outMode()) "● " else "○ ") + t) {
+                prefs.edit().putInt("outmode", i).apply(); releaseAll(); showSettings()
             })
         }
         col.addView(head("PRESETS"))

@@ -42,6 +42,7 @@ class BrowserActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val prefs = getSharedPreferences("gp", MODE_PRIVATE)
+        val js = GamepadJs.script(prefs.getInt("pad_id", 0))
         val d = resources.displayMetrics.density
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -52,7 +53,8 @@ class BrowserActivity : Activity() {
         url = EditText(this).apply {
             setSingleLine(true); textSize = 14f; hint = "Endereço ou busca"
             imeOptions = EditorInfo.IME_ACTION_GO
-            setText(prefs.getString("browser_url", "https://hardwaretester.com/gamepad"))
+            setText(prefs.getString("browser_home", "")?.takeIf { it.isNotBlank() }
+                ?: prefs.getString("browser_url", "https://hardwaretester.com/gamepad"))
             setOnEditorActionListener { _, _, _ -> go(); true }
         }
         top.addView(url, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -79,6 +81,10 @@ class BrowserActivity : Activity() {
             useWideViewPort = true
             loadWithOverviewMode = true
         }
+        if (prefs.getBoolean("desktop_mode", false)) {
+            web.settings.userAgentString =
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
         web.webChromeClient = WebChromeClient()
@@ -88,7 +94,7 @@ class BrowserActivity : Activity() {
         layer = 2
         try {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                WebViewCompat.addDocumentStartJavaScript(web, GamepadJs.SCRIPT, setOf("*"))
+                WebViewCompat.addDocumentStartJavaScript(web, js, setOf("*"))
                 layer = 1
             }
         } catch (_: Throwable) { layer = 2 }
@@ -99,11 +105,11 @@ class BrowserActivity : Activity() {
             override fun onPageStarted(view: WebView, u: String, favicon: Bitmap?) {
                 url.setText(u)
                 prefs.edit().putString("browser_url", u).apply()
-                if (layer == 2) view.evaluateJavascript(GamepadJs.SCRIPT, null)
+                if (layer == 2) view.evaluateJavascript(js, null)
             }
 
             override fun onPageFinished(view: WebView, u: String) {
-                if (layer == 2) view.evaluateJavascript(GamepadJs.SCRIPT, null)
+                if (layer == 2) view.evaluateJavascript(js, null)
             }
 
             override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
@@ -122,7 +128,7 @@ class BrowserActivity : Activity() {
                     val cs = Regex("charset=([^;]+)", RegexOption.IGNORE_CASE).find(ct)?.groupValues?.get(1)?.trim() ?: "utf-8"
                     val charset = Charset.forName(cs)
                     val html = c.inputStream.readBytes().toString(charset)
-                    val out = injectHtml(html, "<script>" + GamepadJs.SCRIPT + "</script>")
+                    val out = injectHtml(html, "<script>" + js + "</script>")
                     WebResourceResponse("text/html", cs, 200, "OK", emptyMap(), ByteArrayInputStream(out.toByteArray(charset)))
                 } catch (_: Throwable) {
                     null

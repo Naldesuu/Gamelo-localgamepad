@@ -174,11 +174,11 @@ object Presets {
         return out
     }
 
-    fun build(id: String, W: Int, H: Int, dens: Float): MutableList<Btn> {
+    fun build(id: String, W: Int, H: Int, dens: Float, padDp: Int = 6): MutableList<Btn> {
         if (id == "kb70") return buildKb(W, H)
         val p = all.firstOrNull { it.id == id } ?: all[0]
         return p.d.map { d ->
-            val b = Btn(d.l, d.l, 0, 0, (d.s * dens).toInt(), d.shape, key = d.key, pad = (6 * dens).toInt(),
+            val b = Btn(d.l, d.l, 0, 0, (d.s * dens).toInt(), d.shape, key = d.key, pad = (padDp * dens).toInt(),
                 kU = d.ku, kD = d.kd, kL = d.kl, kR = d.kr, gp = d.gp, gpAxis = d.ax)
             b.x = (d.fx * W + d.dx * dens - b.w / 2).toInt()
             b.y = (d.fy * H + d.dy * dens - b.hh / 2).toInt()
